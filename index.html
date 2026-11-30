@@ -1098,7 +1098,7 @@
     <div class="bg-brand-navy border border-brand-gold/50 max-w-md w-full rounded-3xl p-6 sm:p-8 shadow-2xl relative space-y-4 my-8 max-h-[90vh] overflow-y-auto">
       <button onclick="closeAddReviewModal()" class="absolute top-4 right-4 text-slate-400 hover:text-white text-xl"><i class="fa-solid fa-xmark"></i></button>
 
-      <h3 class="text-lg font-bold text-white flex items-center gap-2" id="reviewModalTitle"><i class="fa-solid fa-pen text-brand-gold"></i> Edit Verified Review</h3>
+      <h3 class="text-lg font-bold text-white flex items-center gap-2" id="reviewModalTitle"><i class="fa-solid fa-award text-brand-gold"></i> Edit Verified Review</h3>
 
       <form onsubmit="handleAddReviewSubmit(event)" class="space-y-3 text-xs">
         <input type="hidden" id="editReviewId" value="rev1">
@@ -1377,7 +1377,7 @@
 
   <!-- JAVASCRIPT LOGIC -->
   <script>
-    const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbzRFXmtKHCPH9P-CEAUQuIAmkWLeoj76mMnnCjLL7ILJNxgO2HT2hmeeoMSYEqkdiIR/exec";
+    const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbwwH1tbntk_njClNZ7uHoR1492derbjNXgkQKp6vnfBSsS8XA8mTCOkS_8mrGAKL5PI/exec";
     let isAdminLoggedIn = false;
     let inlineEditActive = false;
     let masterPassword = localStorage.getItem('ve_master_password') || '123456';
@@ -3129,20 +3129,7 @@
       const executeBookedFetch = async () => {
         try {
           let fetchedList = [];
-
-          try {
-            const res1 = await fetch(`${WEB_APP_URL}?type=booked_slots`);
-            const data1 = await res1.json();
-            if (Array.isArray(data1)) {
-              data1.forEach(item => {
-                if (item && item.date && item.time) {
-                  fetchedList.push({ date: item.date, time: item.time });
-                }
-              });
-            }
-          } catch (e1) {
-            console.warn("Bookings tab sync notice:", e1);
-          }
+          const cancelledMap = {};
 
           try {
             const res2 = await fetch(WEB_APP_URL);
@@ -3155,24 +3142,36 @@
                 if (daySlots && typeof daySlots === 'object') {
                   Object.keys(daySlots).forEach(slotKey => {
                     const slotObj = daySlots[slotKey];
-                    if (slotObj && (slotObj.status === 'booked' || slotObj.status === 'blocked' || slotObj.booked)) {
-                      let actualDate = weekKey;
-                      
-                      const parts = slotKey.split('_');
-                      if (parts.length > 1) {
-                        const dayName = parts[0].toLowerCase().trim();
-                        if (dayMap.hasOwnProperty(dayName) && weekKey.match(/^\d{4}-\d{2}-\d{2}$/)) {
-                          const monDate = new Date(weekKey + 'T00:00:00');
-                          const offset = dayMap[dayName];
-                          monDate.setDate(monDate.getDate() + offset);
-                          
-                          const yyyy = monDate.getFullYear();
-                          const mm = String(monDate.getMonth() + 1).padStart(2, '0');
-                          const dd = String(monDate.getDate()).padStart(2, '0');
-                          actualDate = `${yyyy}-${mm}-${dd}`;
-                        }
+                    if (!slotObj) return;
+
+                    let actualDate = weekKey;
+                    const parts = slotKey.split('_');
+                    let timePart = slotKey;
+                    if (parts.length > 1) {
+                      const dayName = parts[0].toLowerCase().trim();
+                      timePart = parts[1];
+                      if (dayMap.hasOwnProperty(dayName) && weekKey.match(/^\d{4}-\d{2}-\d{2}$/)) {
+                        const monDate = new Date(weekKey + 'T00:00:00');
+                        const offset = dayMap[dayName];
+                        monDate.setDate(monDate.getDate() + offset);
+                        
+                        const yyyy = monDate.getFullYear();
+                        const mm = String(monDate.getMonth() + 1).padStart(2, '0');
+                        const dd = String(monDate.getDate()).padStart(2, '0');
+                        actualDate = `${yyyy}-${mm}-${dd}`;
                       }
-                      
+                    }
+
+                    const st = (slotObj.status || '').toLowerCase().trim();
+                    const normD = getMMDD(actualDate);
+                    const normT = normalizeTime(timePart);
+
+                    // CANCELLED status: Slot is explicitly freed up for booking
+                    if (st === 'cancelled') {
+                      cancelledMap[`${normD}_${normT}`] = true;
+                    } 
+                    // UNAVAILABLE or BOOKED or BLOCKED: Slot is occupied / locked
+                    else if (st === 'booked' || st === 'unavailable' || st === 'blocked' || slotObj.booked) {
                       fetchedList.push({ date: actualDate, time: slotKey });
                     }
                   });
@@ -3181,6 +3180,25 @@
             }
           } catch (e2) {
             console.warn("Calendar_State tab sync notice:", e2);
+          }
+
+          try {
+            const res1 = await fetch(`${WEB_APP_URL}?type=booked_slots`);
+            const data1 = await res1.json();
+            if (Array.isArray(data1)) {
+              data1.forEach(item => {
+                if (item && item.date && item.time) {
+                  const normD = getMMDD(item.date);
+                  const normT = normalizeTime(item.time);
+                  // Do not include if slot is explicitly marked as cancelled in Calendar_State
+                  if (!cancelledMap[`${normD}_${normT}`]) {
+                    fetchedList.push({ date: item.date, time: item.time });
+                  }
+                }
+              });
+            }
+          } catch (e1) {
+            console.warn("Bookings tab sync notice:", e1);
           }
 
           bookedSlots = fetchedList;
